@@ -12,7 +12,7 @@ namespace antunity.GameData
     /// </summary>
     /// <typeparam name="TGameData">the type of the serialized game data</typeparam>
     [Serializable]
-    public class GameDataRegistry<TGameData> : IEnumerable<TGameData>, ICopyable<GameDataRegistry<TGameData>> where TGameData : class, IGameDataBase
+    public class GameDataRegistry<TGameData> : IEnumerable<TGameData>, ICopyable<GameDataRegistry<TGameData>>, ISerializationCallbackReceiver where TGameData : class, IGameDataBase
     {
         #region IEnumerable
 
@@ -37,6 +37,15 @@ namespace antunity.GameData
         }
 
         #endregion ICopyable
+
+        #region ISerializationCallbackReceiver
+
+        public void OnBeforeSerialize() { }
+
+        /// <summary>Rebuilds the index lookup on next use: Unity (inspector edits, Undo, reloads) may deserialize into this instance.</summary>
+        public void OnAfterDeserialize() => isInitialised = false;
+
+        #endregion ISerializationCallbackReceiver
 
         [NonSerialized] private bool isInitialised = false;
 
