@@ -54,48 +54,51 @@ namespace antunity.GameData
     }
 
     /// <summary>
-    /// An implementation of an instance of game data with a struct that holds relevant game data.
-    /// The provided struct represents a template for the game data instance.
-    /// This class caches pairs of index and game data during first instantiation unless disabled in GameDataCacheManager.
+    /// An instance of indexed game data whose template is held in <see cref="GameDataCache{TIndex, TValue}"/>, the source of truth for templates.
+    /// Only the index is serialized: copies Unity creates without calling a constructor (Instantiate, inspector edits) find their template by index.
+    /// Overriding a template in the cache reaches every instance with that index.
     /// </summary>
     /// <typeparam name="TIndex">the index type</typeparam>
     /// <typeparam name="TValue">the type of the data struct</typeparam>
     public class GameData<TIndex, TValue> : GameData<TIndex> where TIndex : struct where TValue : struct, ICopyable<TValue>
     {
-        // Not serialized: Unity creates deserialized copies (Instantiate, inspector edits) without calling the constructor.
+        // Not serialized: resolved from the cache by index
         [NonSerialized] private GameDataDefinition<TIndex, TValue> definition = default;
 
-        /// <summary>Returns the template struct for this instance of game data.</summary>
+        /// <summary>Returns the template for this instance of game data, as currently registered in the cache.</summary>
         public TValue Template => Definition.Template;
 
         private GameDataDefinition<TIndex, TValue> Definition
         {
             get
             {
-                if (definition == null && !GameDataCache<TIndex, TValue>.TryGetDefinition(Index, out definition))
-                    throw new KeyNotFoundException($"No template registered for index `{Index}` of `{GetType().Name}`. Instances deserialized by Unity recover their template from {nameof(GameDataCache<TIndex, TValue>)}, which requires {nameof(GameDataCacheManager)} to be enabled.");
+                // Re-resolve when the index changed since the definition was cached
+                if (definition == null || !EqualityComparer<TIndex>.Default.Equals(definition.Index, Index))
+                    definition = Resolve(Index);
 
                 return definition;
             }
         }
 
-        public GameData(TIndex index, TValue? template = null) : base(index) 
-        {
-            if (GameDataCacheManager.Enabled)
-            {
-                if (template.HasValue)
-                    GameDataCache<TIndex, TValue>.RegisterTemplate(index, template.Value);
+        /// <summary>Creates an instance of the template registered for the index.</summary>
+        /// <param name="index">the index</param>
+        /// <exception cref="KeyNotFoundException">thrown when no template is registered for the index</exception>
+        public GameData(TIndex index) : base(index) => definition = Resolve(index);
 
-                if (!GameDataCache<TIndex, TValue>.TryGetDefinition(index, out definition))
-                    throw new KeyNotFoundException($"No template registered for index `{index}` of `{GetType().Name}`.");
-            }
-            else
-            {
-                if (template.HasValue)
-                    definition = new GameDataDefinition<TIndex, TValue>(index, template.Value);
-                else
-                    throw new NullReferenceException($"{nameof(template)} cannot be null. Did you accidentally disable GameDataCacheManager?");
-            }
-        }
+        /// <summary>
+        /// Creates an instance from an asset, first registering the asset's template unless its index already has one.
+        /// The instance uses the registered template, which is an override if one was set.
+        /// </summary>
+        /// <param name="asset">the asset providing the index and, unless already registered, the template</param>
+        public GameData(GameDataAsset<TIndex, TValue> asset) : base(asset != null ? asset.Index : throw new ArgumentNullException(nameof(asset))) =>
+            definition = GameDataCache<TIndex, TValue>.RegisterAsset(asset);
+
+        /// <summary>Registers an asset's template unless its index already has one, and returns the index: lets an asset constructor chain to an index constructor.</summary>
+        /// <param name="asset">the asset providing the index and, unless already registered, the template</param>
+        protected static TIndex Registered(GameDataAsset<TIndex, TValue> asset) => GameDataCache<TIndex, TValue>.RegisterAsset(asset).Index;
+
+        private GameDataDefinition<TIndex, TValue> Resolve(TIndex index) => GameDataCache<TIndex, TValue>.TryGetDefinition(index, out var found)
+            ? found
+            : throw new KeyNotFoundException($"No template registered for index `{index}` of `{GetType().Name}`. Register it in {nameof(GameDataCache<TIndex, TValue>)}<{typeof(TIndex).Name}, {typeof(TValue).Name}> (or create the instance from its asset) first.");
     }
 }

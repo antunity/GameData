@@ -28,7 +28,11 @@ namespace antunity.GameData
         [Tooltip("A template for this game data entry.")]
         [SerializeField] protected TValue template = default;
 
-        /// <summary>Returns the template struct for this instance of game data.</summary>
+        /// <summary>Returns the template struct of this asset. The asset is the template's original: the game-wide template is the one registered in <see cref="GameDataCache{TIndex, TValue}"/>.</summary>
         public TValue Template => template;
+
+        /// <summary>Registers this asset's template in the cache unless its index already has one.</summary>
+        /// <returns>true if the template was registered, false if the index already had one</returns>
+        public bool Register() => GameDataCache<TIndex, TValue>.Register(this);
     }
 }

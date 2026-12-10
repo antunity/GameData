@@ -36,7 +36,7 @@ The toolkit provides specialized containers to manage your data collections:
 * **`EnumDataValues<TEnum, TValue>`**: A specialized version for quick mapping between Enums and values.
 
 ### 3. Caching and Assets
-* **`GameDataCache<TIndex, TValue>`**: A static cache for high-speed retrieval of game data definitions and templates.
+* **`GameDataCache<TIndex, TValue>`**: The game-wide source of truth for templates, registered as they are encountered and overridable (see below).
 * **`GameDataCacheManager`**: Centralized control to clear or register multiple cache types.
 * **`GameDataAsset<TIndex, TValue>`**: A `ScriptableObject` base class that allows you to create data assets directly in the Unity Editor with built-in validation.
 
@@ -99,6 +99,18 @@ In serialized data, when Unity reloads a scene or performs a domain reload, the 
 
 Entries without game data and entries whose index duplicates an earlier entry are skipped by the lookup (the first entry wins) and reported in the inspector. They are never removed from the serialized list, so nothing is lost while you are editing it. `Count`, enumeration, `Data`, `GetKeys` and `Values` only include the entries reachable by index.
 
-### Templates after deserialization
+### Templates and the cache
 
-`GameData<TIndex, TValue>` instances share their template through `GameDataCache`. Copies Unity creates without calling a constructor (e.g. `Instantiate`, inspector edits) look their template up again by index on first use. The caches are cleared when entering play mode, also when domain reload is disabled.
+`GameDataCache<TIndex, TValue>` is the game-wide source of truth for templates. It is filled lazily, as templates are encountered:
+
+* `GameDataCache<TIndex, TValue>.Register(index, template)` or `asset.Register()` adds a template unless its index already has one. Registering never replaces a template.
+* `GameDataCache<TIndex, TValue>.Override(index, template)` adds or replaces a template (e.g. from a mod or a script). Instances with that index see the new template immediately.
+
+The cache holds copies, so assets are never changed through it. A template is only as independent as its `Copy()`: copy every serialized field, including the collections it holds.
+
+Instances read their template from the cache by index:
+
+* `new MyInstance(index)` uses the registered template and throws if nothing registered the index.
+* `new MyInstance(asset)` registers the asset's template unless the index already has one, then uses the registered template (an override, if one was set).
+
+Instances only serialize their index, so copies Unity creates without calling a constructor (e.g. `Instantiate`, inspector edits) find their template again by index. Two asset types sharing a template type must not share indices: the cache reports an index registered by two asset types. The caches are cleared when entering play mode, also when domain reload is disabled.
