@@ -198,24 +198,34 @@ namespace antunity.GameData
             {
                 case SerializedPropertyType.ObjectReference:
                     var obj = property.objectReferenceValue;
-                    if (obj && obj is IGameDataBase asset)
-                        index = asset.GetIndex();
+                    if (obj && obj is IGameDataBase)
+                        index = ReadIndex(obj);
                     break;
 
                 case SerializedPropertyType.ManagedReference:
-                    if (property.managedReferenceValue is IGameDataBase managed)
-                        index = managed.GetIndex();
-                    break;
-
                 case SerializedPropertyType.Generic:
-                    SerializedProperty indexProperty = property.FindPropertyRelative("index");
-                    if (indexProperty != null && indexProperty.propertyType != SerializedPropertyType.Generic)
-                        index = indexProperty.boxedValue;
+                    index = IndexValueOf(property.FindPropertyRelative(INDEX_FIELD));
                     break;
             }
 
             return index != null;
         }
+
+        /// <summary>The serialized index of a game data asset, boxed for display and comparison in the editor.</summary>
+        public static object ReadIndex(UnityEngine.Object asset)
+        {
+            if (!asset)
+                return null;
+
+            using var serializedObject = new SerializedObject(asset);
+            return IndexValueOf(serializedObject.FindProperty(INDEX_FIELD));
+        }
+
+        // The serialized name of the index field in GameData and GameDataAsset
+        private const string INDEX_FIELD = "index";
+
+        private static object IndexValueOf(SerializedProperty indexProperty) =>
+            indexProperty != null && indexProperty.propertyType != SerializedPropertyType.Generic ? indexProperty.boxedValue : null;
 
         /// <summary>A short label identifying a game data entry, e.g. an asset's name or its index.</summary>
         public static string DescribeEntry(SerializedProperty property, int depth = 0)

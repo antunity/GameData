@@ -22,12 +22,23 @@ namespace antunity.GameData
         public new EnumDataValues<TEnum, TValue> Copy()
         {
             var copy = new EnumDataValues<TEnum, TValue>();
-            copy.dataValuePairs = new List<DataValuePair<EnumData<TEnum>, TValue>>(dataValuePairs);
-            copy.EnsureInitialised();
+            copy.CopyEntriesFrom(this);
             return copy;
         }
 
         #endregion ICopyable
+
+        /// <summary>Can be used to get or set values in the list by enum index. Setting changes the value of an existing entry.</summary>
+        /// <param name="index">the enum index</param>
+        /// <returns>the associated value</returns>
+        public TValue this[TEnum index]
+        {
+            get => GetValue(index);
+            set => SetValue(index, value);
+        }
+
+        /// <summary>A snapshot of the enum indices in the list.</summary>
+        public IReadOnlyList<TEnum> Keys => GetKeys<TEnum>();
 
         /// <summary>Adds an entry to the list.</summary>
         /// <param name="index">the enum index</param>

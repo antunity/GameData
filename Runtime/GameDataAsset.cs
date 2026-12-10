@@ -4,10 +4,8 @@ namespace antunity.GameData
 {
     /// <summary>A serialized form of indexed game data using ScriptableObject and implementing IGameData.</summary>
     /// <typeparam name="TIndex">the index type</typeparam>
-    public abstract class GameDataAsset<TIndex> : ScriptableObject, IGameData<TIndex>
+    public abstract class GameDataAsset<TIndex> : ScriptableObject, IGameData<TIndex>, IIndexSource where TIndex : struct
     {
-        private object boxedIndex;
-
         public override string ToString() => name;
 
         [Tooltip("A unique index associated with this game data entry.")]
@@ -17,13 +15,15 @@ namespace antunity.GameData
         public TIndex Index => index;
 
         /// <inheritdoc/>
-        object IGameDataBase.GetIndex() => BoxedIndex.Get(ref boxedIndex, index);
+        public TKey GetIndex<TKey>() where TKey : struct => IndexConvert.Convert<TIndex, TKey>(index);
+
+        IndexMap IIndexSource.CreateIndexMap() => new IndexMap<TIndex>();
     }
 
     /// <summary>A serialized form of an indexed game data instance with a struct to hold relevant game data.</summary>
     /// <typeparam name="TIndex">the index type</typeparam>
     /// <typeparam name="TValue">the type of the data struct</typeparam>
-    public abstract class GameDataAsset<TIndex, TValue> : GameDataAsset<TIndex> where TValue : struct, ICopyable<TValue>
+    public abstract class GameDataAsset<TIndex, TValue> : GameDataAsset<TIndex> where TIndex : struct where TValue : struct, ICopyable<TValue>
     {
         [Tooltip("A template for this game data entry.")]
         [SerializeField] protected TValue template = default;

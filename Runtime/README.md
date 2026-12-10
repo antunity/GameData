@@ -24,12 +24,13 @@ In many game architectures, data needs to be easily retrievable via unique keys 
 
 ### 1. The Indexing System
 At the heart of the toolkit are the interfaces and classes that define how data is identified:
-* **`IGameDataBase`**: The base interface requiring a `GetIndex()` method.
+* **`IGameDataBase`**: The base interface, with a typed `GetIndex<TKey>()` that reads the index without boxing (integral indices and enums convert to any integral type that can hold the value).
 * **`IGameData<TIndex>`**: A generic interface for data associated with a specific struct-based index.
 * **`GameData<TIndex>`**: An abstract base class implementing the standard index field.
 
 ### 2. Registries and Value Maps
 The toolkit provides specialized containers to manage your data collections:
+* **`GameDataCollection<TEntry, TGameData>`**: The shared core of the collections below: a serialized list with a typed index lookup.
 * **`GameDataRegistry<TGameData>`**: A collection of unique data items accessible via their index. It automatically manages internal dictionary lookups and discards duplicate indices.
 * **`GameDataValues<TGameData, TValue>`**: Maps a data entry to a specific value.
 * **`EnumDataValues<TEnum, TValue>`**: A specialized version for quick mapping between Enums and values.
@@ -75,10 +76,14 @@ public class InventoryManager : MonoBehaviour {
     void Start() {
         // Access is O(1) via the internal dictionary
         // The registry self-initializes on this first call
-        var sword = itemRegistry[ItemType.Sword]; 
+        var sword = itemRegistry.GetData(ItemType.Sword);
     }
 }
 ```
+
+### Lookups
+
+Index keys are never boxed. Lookups are generic on the key type (`ContainsIndex`, `TryGetData`, `TryGetValue`, `GetData`, `GetValue`, `Remove`, `GetKeys<TKey>()`), so any key type works: the index type itself, or an integral type that holds the value (an `int` literal can look up a `uint` index). Indexers cannot be generic, so they exist for the integral types (`registry[5]`, `values[id]`); use the generic methods for enum keys, or `EnumDataValues`, which adds `this[TEnum]` and a typed `Keys`. Every item in a collection must share one index type: the lookup takes its type from the first item.
 
 ---
 
@@ -92,7 +97,7 @@ The `Copy()` method in `GameDataRegistry` and `GameDataValues` creates a new lis
 
 In serialized data, when Unity reloads a scene or performs a domain reload, the internal Dictionary (used for O(1) lookups) is lost. The toolkit detects this on the next data access and automatically triggers a `Validate()` to rebuild the index from the serialized List.
 
-Entries without game data and entries whose index duplicates an earlier entry are skipped by the lookup (the first entry wins) and reported in the inspector. They are never removed from the serialized list, so nothing is lost while you are editing it. `Count`, enumeration, `Data`, `Keys` and `Values` only include the entries reachable by index.
+Entries without game data and entries whose index duplicates an earlier entry are skipped by the lookup (the first entry wins) and reported in the inspector. They are never removed from the serialized list, so nothing is lost while you are editing it. `Count`, enumeration, `Data`, `GetKeys` and `Values` only include the entries reachable by index.
 
 ### Templates after deserialization
 

@@ -7,8 +7,10 @@ namespace antunity.GameData
     /// <summary>A type-agnostic contract for game data with a unique index.</summary>
     public interface IGameDataBase
     {
-        /// <summary>Returns the index as a C# object.</summary>
-        object GetIndex();
+        /// <summary>Returns the index as the requested type, without boxing.</summary>
+        /// <typeparam name="TKey">the index type, or an integral type the index converts to without loss</typeparam>
+        /// <exception cref="InvalidCastException">thrown when the index does not convert to the requested type</exception>
+        TKey GetIndex<TKey>() where TKey : struct;
     }
 
     /// <summary>A type-specific contract for game data with a unique index.</summary>
@@ -22,10 +24,8 @@ namespace antunity.GameData
     /// <summary>An implementation of IGameData for game data with a unique index. Drawn by the game data drawer in the inspector.</summary>
     /// <typeparam name="TIndex">the index type</typeparam>
     [Serializable]
-    public abstract class GameData<TIndex> : IGameData<TIndex>, IUseGameDataDrawer where TIndex : struct
+    public abstract class GameData<TIndex> : IGameData<TIndex>, IIndexSource, IUseGameDataDrawer where TIndex : struct
     {
-        [NonSerialized] private object boxedIndex;
-
         public override string ToString() => $"[{index}]";
 
         [SerializeField] private TIndex index = default;
@@ -39,21 +39,11 @@ namespace antunity.GameData
         }
 
         /// <inheritdoc/>
-        object IGameDataBase.GetIndex() => BoxedIndex.Get(ref boxedIndex, index);
+        public TKey GetIndex<TKey>() where TKey : struct => IndexConvert.Convert<TIndex, TKey>(index);
+
+        IndexMap IIndexSource.CreateIndexMap() => new IndexMap<TIndex>();
 
         public GameData(TIndex index) => this.index = index;
-    }
-
-    /// <summary>Caches the boxed form of an index without going stale when Unity writes the serialized index directly.</summary>
-    internal static class BoxedIndex
-    {
-        public static object Get<TIndex>(ref object cache, TIndex index)
-        {
-            if (cache is not TIndex cached || !EqualityComparer<TIndex>.Default.Equals(cached, index))
-                cache = index;
-
-            return cache;
-        }
     }
 
     /// <summary>A contract for game data structs which must be copied during instantiation.</summary>

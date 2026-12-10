@@ -162,8 +162,8 @@ namespace antunity.GameData
                     // FindAssets matches by type name only: check the actual type
                     foreach (UnityEngine.Object asset in AssetDatabase.LoadAllAssetsAtPath(path))
                     {
-                        if (asset is IGameDataBase data && assetType.IsInstanceOfType(asset))
-                            entries.Add(new Entry(data.GetIndex(), $"{data.GetIndex()}: {asset.name}", path));
+                        if (asset is IGameDataBase && assetType.IsInstanceOfType(asset) && GameDataDrawerUtility.ReadIndex(asset) is object index)
+                            entries.Add(new Entry(index, $"{index}: {asset.name}", path));
                     }
                 }
             }
