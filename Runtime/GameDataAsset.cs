@@ -17,7 +17,7 @@ namespace antunity.GameData
         public TIndex Index => index;
 
         /// <inheritdoc/>
-        object IGameDataBase.GetIndex() => boxedIndex ??= Index;
+        object IGameDataBase.GetIndex() => BoxedIndex.Get(ref boxedIndex, index);
     }
 
     /// <summary>A serialized form of an indexed game data instance with a struct to hold relevant game data.</summary>

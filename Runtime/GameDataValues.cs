@@ -9,7 +9,6 @@ namespace antunity.GameData
     /// <typeparam name="TGameData">the game data type</typeparam>
     /// <typeparam name="TValue">the value type</typeparam>
     [Serializable]
-    [GameDataDrawer(GameDataLayout.Vertical)]
     public struct DataValuePair<TGameData, TValue> : IUseGameDataDrawer where TGameData : IGameDataBase
     {
         [Tooltip("An indexed data entry associated with a value.")]
@@ -49,8 +48,7 @@ namespace antunity.GameData
 
         public IEnumerator<DataValuePair<TGameData, TValue>> GetEnumerator()
         {
-            EnsureInitialised();
-            return dataValuePairs.GetEnumerator();
+            return IndexedPairs().GetEnumerator();
         }
         
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
@@ -92,25 +90,21 @@ namespace antunity.GameData
         {
             get
             {
-                if (!ContainsIndex(index))
+                if (!TryGetPosition(index, out int i))
                     throw new Exception($"Index `{index}` not found in list `{typeof(TGameData)}`");
 
-                if (itemsIndex[index] >= dataValuePairs.Count)
-                    throw new Exception($"Index `{index}` is out of range in list `{typeof(TGameData)}`");
-
-                return dataValuePairs[itemsIndex[index]].Value;
+                return dataValuePairs[i].Value;
             }
             set
             {
-                if (!ContainsIndex(index))
+                if (!TryGetPosition(index, out int i))
                     throw new Exception($"Index `{index}` not found in list `{typeof(TGameData)}`");
 
-                var data = GetData(index);
-                AddOrUpdate(data, value);
+                dataValuePairs[i] = new DataValuePair<TGameData, TValue>(dataValuePairs[i].Data, value);
             }
         }
 
-        /// <summary>Can be used to get or set values in the list.</summary>
+        /// <summary>Can be used to get or set values in the list. Setting adds the entry if it is not found.</summary>
         /// <param name="asset">the game data</param>
         /// <returns>the associated value</returns>
         public TValue this[TGameData asset]
@@ -120,16 +114,23 @@ namespace antunity.GameData
         }
 
         /// <summary>The number of items in the list.</summary>
-        public int Count => dataValuePairs.Count;
+        public int Count
+        {
+            get
+            {
+                EnsureInitialised();
+                return itemsIndex.Count;
+            }
+        }
 
         /// <summary>A list of game data in the list.</summary>
-        public IReadOnlyList<TGameData> Data => dataValuePairs.ConvertAll(item => item.Data).AsReadOnly();
+        public IReadOnlyList<TGameData> Data => IndexedPairs().ConvertAll(item => item.Data).AsReadOnly();
 
         /// <summary>A list of the unique keys in the list.</summary>
-        public IReadOnlyList<object> Keys => dataValuePairs.ConvertAll(item => item.Data.GetIndex()).AsReadOnly();
+        public IReadOnlyList<object> Keys => IndexedPairs().ConvertAll(item => item.Data.GetIndex()).AsReadOnly();
 
         /// <summary>A list of the values in the list.</summary>
-        public IReadOnlyList<TValue> Values => dataValuePairs.ConvertAll(item => item.Value).AsReadOnly();
+        public IReadOnlyList<TValue> Values => IndexedPairs().ConvertAll(item => item.Value).AsReadOnly();
 
         /// <summary>Adds an entry to the list.</summary>
         /// <param name="item">the game data</param>
@@ -137,6 +138,9 @@ namespace antunity.GameData
         /// <exception cref="Exception">thrown when a duplicate index is found in the list</exception>
         public void Add(TGameData item, TValue value)
         {
+            if (item == null)
+                throw new ArgumentNullException(nameof(item));
+
             var pair = new DataValuePair<TGameData, TValue>(item, value);
             if (!TryAdd(pair))
                 throw new Exception($"Index `{item.GetIndex()}` already exists in list `{typeof(TGameData)}`");
@@ -157,18 +161,7 @@ namespace antunity.GameData
         /// <summary>Checks if a specific index key is found in the list.</summary>
         /// <param name="index">the index</param>
         /// <returns>true if the index is found</returns>
-        public bool ContainsIndex(object index)
-        {
-            EnsureInitialised();
-
-            if (index == null)
-                return false;
-            
-            if (index is TGameData data)
-                throw new Exception($"Use {nameof(ContainsData)} to check for data items in list `{typeof(TGameData)}`");
-
-            return itemsIndex.ContainsKey(index);
-        }
+        public bool ContainsIndex(object index) => TryGetPosition(index, out _);
 
         /// <summary>Attempts to get game data by the specified index.</summary>
         /// <param name="index">the index</param>
@@ -176,9 +169,9 @@ namespace antunity.GameData
         /// <returns>true of the data is found</returns>
         public bool TryGetData(object index, out TGameData data)
         {
-            if (ContainsIndex(index))
+            if (TryGetPosition(index, out int i))
             {
-                data = GetData(index);
+                data = dataValuePairs[i].Data;
                 return true;
             }
 
@@ -192,9 +185,9 @@ namespace antunity.GameData
         /// <returns>true if the index was found</returns>
         public bool TryGetValue(object index, out TValue value)
         {
-            if (ContainsIndex(index))
+            if (TryGetPosition(index, out int i))
             {
-                value = this[index];
+                value = dataValuePairs[i].Value;
                 return true;
             }
 
@@ -219,14 +212,11 @@ namespace antunity.GameData
         /// <param name="index">the index</param>
         public void Remove(object index)
         {
-            if (!ContainsIndex(index))
+            if (!TryGetPosition(index, out int i))
                 return;
 
-            int i = itemsIndex[index];
             dataValuePairs.RemoveAt(i);
-            itemsIndex.Remove(index);
-
-            Validate(i);
+            Validate();
         }
 
         /// <summary>Removes the value entry associated with the specified game data.</summary>
@@ -244,15 +234,15 @@ namespace antunity.GameData
                 dataValuePairs[itemsIndex[data.GetIndex()]] = pair;
         }
 
-        private TGameData GetData(object index)
+        private bool TryGetPosition(object index, out int position)
         {
-            if (!ContainsIndex(index))
-                throw new Exception($"Index `{index}` not found in list `{typeof(TGameData)}`");
+            EnsureInitialised();
 
-            if (itemsIndex[index] >= dataValuePairs.Count)
-                throw new Exception($"Index `{index}` is out of range in list `{typeof(TGameData)}`");
+            if (index is TGameData)
+                throw new Exception($"Use {nameof(ContainsData)} to check for data items in list `{typeof(TGameData)}`");
 
-            return dataValuePairs[itemsIndex[index]].Data;
+            position = -1;
+            return index != null && itemsIndex.TryGetValue(index, out position);
         }
 
         private bool TryAdd(DataValuePair<TGameData, TValue> pair)
@@ -279,39 +269,50 @@ namespace antunity.GameData
             Validate();
         }
 
-        private void Validate(int start = 0)
+        /// <summary>A snapshot of the pairs that are reachable by index, in list order (skips pairs without data and duplicate indices).</summary>
+        private List<DataValuePair<TGameData, TValue>> IndexedPairs()
         {
-            if (dataValuePairs.Count == 0)
+            EnsureInitialised();
+
+            var result = new List<DataValuePair<TGameData, TValue>>(itemsIndex.Count);
+            for (int i = 0; i < dataValuePairs.Count; i++)
             {
-                itemsIndex.Clear();
-                return;
+                object index = GetIndexAt(i);
+                if (index != null && itemsIndex.TryGetValue(index, out int indexed) && indexed == i)
+                    result.Add(dataValuePairs[i]);
             }
 
-            if (start == 0)
-                itemsIndex.Clear();
+            return result;
+        }
 
-            for (int i = start; i < dataValuePairs.Count; i++)
+        private object GetIndexAt(int i)
+        {
+            var data = dataValuePairs[i].Data;
+
+            // Unity-null check: a destroyed or missing asset reference compares equal to null as UnityEngine.Object
+            if (data == null || (data is UnityEngine.Object unityObject && !unityObject))
+                return null;
+
+            return data.GetIndex();
+        }
+
+        /// <summary>
+        /// Rebuilds the index lookup from the serialized list. Pairs without data and duplicate indices are skipped (the first entry wins)
+        /// but left in the list: the list is serialized data that the inspector may be in the middle of editing.
+        /// </summary>
+        private void Validate()
+        {
+            itemsIndex.Clear();
+
+            for (int i = 0; i < dataValuePairs.Count; i++)
             {
-                var data = dataValuePairs[i].Data;
+                object index = GetIndexAt(i);
 
-                if (data == null)
+                if (index == null)
                     continue;
 
-                object index = dataValuePairs[i].Data.GetIndex();
-
-                if (index == null || index.Equals(default))
-                    continue;
-
-                if (start != 0)
-                    itemsIndex.Remove(index);
-
-                if (!itemsIndex.ContainsKey(index))
-                    itemsIndex.Add(index, i);
-                else
-                {
-                    dataValuePairs[i] = new DataValuePair<TGameData, TValue>();
-                    Debug.LogWarning($"Discarded item with duplicate index [{index}] at position {i} in {nameof(GameDataValues<TGameData, TValue>)}");
-                }
+                if (!itemsIndex.TryAdd(index, i))
+                    Debug.LogWarning($"Ignored entry with duplicate index [{index}] at position {i} in {nameof(GameDataValues<TGameData, TValue>)}<{typeof(TGameData).Name}, {typeof(TValue).Name}>");
             }
         }
     }

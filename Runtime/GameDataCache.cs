@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 
 namespace antunity.GameData
 {
@@ -23,33 +24,33 @@ namespace antunity.GameData
 
         /// <summary>
         /// Registers a specific type combination (TIndex/TValue) with the manager.
-        /// This should be called once per unique cache during initialization.
+        /// Called once per cache type by its static constructor.
         /// </summary>
         internal static void RegisterCache<TIndex, TValue>() where TIndex : struct where TValue : struct, ICopyable<TValue>
         {
-            // Get the specific closed generic type of the manager helper
-            (Type index, Type value) = (typeof(TIndex), typeof(TValue));
+            (Type index, Type value) key = (typeof(TIndex), typeof(TValue));
 
-            if (caches.ContainsKey((index, value)))
-                return;
-
-            // Create the instance of the helper class
-            var instance = new GameDataCacheWrapper<TIndex, TValue>();
-            
-            // Store the instance and its unique Type
-            caches.Add((index, value), instance);
+            if (!caches.ContainsKey(key))
+                caches.Add(key, new GameDataCacheWrapper<TIndex, TValue>());
         }
 
         public static bool Enabled { get; set; } = true;
 
         public static IReadOnlyCollection<(Type index, Type value)> RegisteredCacheTypes => caches.Keys;
 
+        /// <summary>Clears the contents of every cache. Caches stay registered, as their static constructors only run once.</summary>
         public static void ClearAll()
         {
             foreach (var cache in caches.Values)
                 cache.Clear();
+        }
 
-            caches.Clear();
+        // Static state survives entering play mode when domain reload is disabled: reset it as a domain reload would.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetOnPlay()
+        {
+            ClearAll();
+            Enabled = true;
         }
     }
 
@@ -71,39 +72,24 @@ namespace antunity.GameData
     /// <typeparam name="TValue">the type of the data struct</typeparam>
     public static class GameDataCache<TIndex, TValue> where TIndex : struct where TValue : struct, ICopyable<TValue>
     {
-        private static GameDataRegistry<GameDataDefinition<TIndex, TValue>> assets = new();
+        private static readonly Dictionary<TIndex, GameDataDefinition<TIndex, TValue>> definitions = new();
 
         static GameDataCache() => GameDataCacheManager.RegisterCache<TIndex, TValue>();
 
-        internal static bool TryGetDefinition(TIndex index, out GameDataDefinition<TIndex, TValue> definition)
-        {
-            GameDataDefinition<TIndex, TValue> asset;
-
-            if (assets.TryGetData(index, out asset))
-            {
-                definition = asset;
-                return true;
-            }
-
-            definition = default;
-            return false;
-        }
+        internal static bool TryGetDefinition(TIndex index, out GameDataDefinition<TIndex, TValue> definition) => definitions.TryGetValue(index, out definition);
 
         /// <summary>Clears the cached game data.</summary>
-        public static void Clear() => assets.Clear();
+        public static void Clear() => definitions.Clear();
 
-        /// <summary>Registers a game data template to the cache.</summary>
+        /// <summary>Registers a game data template to the cache. Re-registering an index replaces its template for all instances sharing it.</summary>
         /// <param name="index">the index of the game data</param>
         /// <param name="template">the template for the game data</param>
         public static void RegisterTemplate(TIndex index, TValue template)
         {
-            if (assets.ContainsIndex(index))
-            {
-                assets[index].Template = template;
-                return;
-            }
-
-            assets.Add(new(index, template));
+            if (definitions.TryGetValue(index, out var definition))
+                definition.Template = template.Copy();
+            else
+                definitions.Add(index, new(index, template));
         }
 
         /// <summary>Attempts to get a game data template with the provided index.</summary>
@@ -112,11 +98,9 @@ namespace antunity.GameData
         /// <returns>true if the template was found in the cache, false if it was not.</returns>
         public static bool TryGetTemplate(TIndex index, out TValue template)
         {
-            GameDataDefinition<TIndex, TValue> asset;
-
-            if (assets.TryGetData(index, out asset))
+            if (definitions.TryGetValue(index, out var definition))
             {
-                template = asset.Template;
+                template = definition.Template;
                 return true;
             }
 

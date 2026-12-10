@@ -12,6 +12,11 @@ In many game architectures, data needs to be easily retrievable via unique keys 
 * **ScriptableObject Integration**: Extends `ScriptableObject` through `GameDataAsset` to allow data definitions to live as project assets.
 * **Safe Data Copying**: Utilizes an `ICopyable` interface to ensure that complex data structures can be cloned without reference bleeding between instances.
 * **Lazy Initialization**: Automatically rebuilds internal lookup indices only when accessed, bypassing Unity's serialization depth issues and "empty list" bugs.
+* **Inspector Drawers**: Registries and value maps are drawn as virtualized, reorderable lists that flag empty and duplicate entries.
+  * Every `GameData<TIndex>` subclass uses the game data drawer automatically. Other types (e.g. template structs) opt in by implementing `IUseGameDataDrawer`, which only matters where Unity picks the drawer: list elements and top-level fields. Types nested inside game data are laid out by the drawer regardless.
+  * Fields are stacked vertically by default; mark a type `[GameDataDrawer(GameDataLayout.Horizontal)]` to lay its fields out as columns.
+  * List entries show their identifying field (index or data) beside an expand arrow; the other fields follow when expanded. Nested types are named by a plain heading and flattened, without extra indentation. Types with a property drawer of their own keep it.
+  * The index of a runtime instance (`GameData<TIndex, TValue>`) is shown as a dropdown of the `GameDataAsset<TIndex, TValue>` assets, by name.
 
 ---
 
@@ -86,3 +91,9 @@ The `Copy()` method in `GameDataRegistry` and `GameDataValues` creates a new lis
 ### Self-Healing Dictionary
 
 In serialized data, when Unity reloads a scene or performs a domain reload, the internal Dictionary (used for O(1) lookups) is lost. The toolkit detects this on the next data access and automatically triggers a `Validate()` to rebuild the index from the serialized List.
+
+Entries without game data and entries whose index duplicates an earlier entry are skipped by the lookup (the first entry wins) and reported in the inspector. They are never removed from the serialized list, so nothing is lost while you are editing it. `Count`, enumeration, `Data`, `Keys` and `Values` only include the entries reachable by index.
+
+### Templates after deserialization
+
+`GameData<TIndex, TValue>` instances share their template through `GameDataCache`. Copies Unity creates without calling a constructor (e.g. `Instantiate`, inspector edits) look their template up again by index on first use. The caches are cleared when entering play mode, also when domain reload is disabled.

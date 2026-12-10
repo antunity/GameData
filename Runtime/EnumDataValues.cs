@@ -6,7 +6,6 @@ namespace antunity.GameData
     /// <summary>An enum entry wrapped in the form of game data.</summary>
     /// <typeparam name="TEnum">the type of the enum</typeparam>
     [Serializable]
-    [GameDataDrawer(GameDataLayout.Vertical)]
     public class EnumData<TEnum> : GameData<TEnum> where TEnum : struct
     {
         public EnumData(TEnum index) : base(index) { }

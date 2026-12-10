@@ -1,7 +1,6 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEngine;
 
 namespace antunity.GameData
@@ -18,8 +17,7 @@ namespace antunity.GameData
 
         public IEnumerator<TGameData> GetEnumerator()
         {
-            EnsureInitialised();
-            return items.ToList().GetEnumerator();
+            return IndexedItems().GetEnumerator();
         }
         
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
@@ -61,25 +59,19 @@ namespace antunity.GameData
         {
             get
             {
-                EnsureInitialised();
-
-                if (index is IGameDataBase data)
-                    throw new Exception($"`{nameof(IGameDataBase)}` cannot be used as an index. Use '{nameof(IGameDataBase.GetIndex)}' a lookup in the registry of type `{typeof(TGameData)}`");
-
-                if (!ContainsIndex(index))
+                if (!TryGetData(index, out TGameData data))
                     throw new Exception($"Index `{index}` not found in list `{typeof(TGameData)}`");
 
-                if (itemsIndex[index] >= items.Count)
-                    throw new Exception($"Index `{index}` is out of range in list `{typeof(TGameData)}`");
-
-                return items[itemsIndex[index]];
+                return data;
             }
             set
             {
-                if (index is IGameDataBase)
-                    throw new Exception($"`{nameof(IGameDataBase)}` cannot be used as an index. Use '{nameof(IGameDataBase.GetIndex)}' a lookup in the registry of type `{typeof(TGameData)}`");
+                ThrowIfDataUsedAsIndex(index);
 
-                if (Comparer<object>.Default.Compare(index, value.GetIndex()) != 0)
+                if (value == null)
+                    throw new ArgumentNullException(nameof(value));
+
+                if (!Equals(index, value.GetIndex()))
                     throw new Exception($"Index mismatch: {index} != {value.GetIndex()}");
 
                 AddOrUpdate(value);
@@ -87,19 +79,29 @@ namespace antunity.GameData
         }
 
         /// <summary>The number of items in the registry.</summary>
-        public int Count => items.Count;
+        public int Count
+        {
+            get
+            {
+                EnsureInitialised();
+                return itemsIndex.Count;
+            }
+        }
 
         /// <summary>A list of game data in the registry.</summary>
-        public IReadOnlyList<TGameData> Data => items.ToList().AsReadOnly();
+        public IReadOnlyList<TGameData> Data => IndexedItems().AsReadOnly();
 
         /// <summary>A list of the unique keys in the registry.</summary>
-        public IReadOnlyList<object> Keys => items.ConvertAll(item => item.GetIndex()).AsReadOnly();
+        public IReadOnlyList<object> Keys => IndexedItems().ConvertAll(item => item.GetIndex()).AsReadOnly();
 
         /// <summary>Adds a game data entry to the registry.</summary>
         /// <param name="data">the game data</param>
         /// <exception cref="Exception">thrown when data with a duplicate index key is found</exception>
         public void Add(TGameData data)
         {
+            if (data == null)
+                throw new ArgumentNullException(nameof(data));
+
             if (!TryAdd(data))
                 throw new Exception($"Index `{data.GetIndex()}` already exists in list `{typeof(TGameData)}`");
         }
@@ -126,8 +128,7 @@ namespace antunity.GameData
             if (index == null)
                 return false;
 
-            if (index is IGameDataBase)
-                throw new Exception($"`{nameof(IGameDataBase)}` cannot be used as an index. Use '{nameof(IGameDataBase.GetIndex)}' a lookup in the registry of type `{typeof(TGameData)}`");
+            ThrowIfDataUsedAsIndex(index);
 
             return itemsIndex.ContainsKey(index);
         }
@@ -139,12 +140,12 @@ namespace antunity.GameData
         /// <exception cref="Exception">thrown when an index of invalid type is used</exception>
         public bool TryGetData(object index, out TGameData data)
         {
-            if (index is IGameDataBase)
-                throw new Exception($"`{nameof(IGameDataBase)}` cannot be used as an index. Use '{nameof(IGameDataBase.GetIndex)}' a lookup in the registry of type `{typeof(TGameData)}`");
+            EnsureInitialised();
+            ThrowIfDataUsedAsIndex(index);
 
-            if (ContainsIndex(index))
+            if (index != null && itemsIndex.TryGetValue(index, out int i))
             {
-                data = GetData(index);
+                data = items[i];
                 return true;
             }
 
@@ -157,20 +158,14 @@ namespace antunity.GameData
         /// <exception cref="Exception">thrown if the index is of type IGameDataBase</exception>
         public void Remove(object index)
         {
-            if (index is IGameDataBase)
-                throw new Exception($"`{nameof(IGameDataBase)}` cannot be used as an index. Use '{nameof(IGameDataBase.GetIndex)}' to perform a lookup in the registry of type `{typeof(TGameData)}`");
-
             if (!ContainsIndex(index))
             {
                 Debug.LogWarning($"Index `{index}` not found in list `{typeof(TGameData)}`");
                 return;
             }
 
-            int i = itemsIndex[index];
-            itemsIndex.Remove(index);
-            items.RemoveAt(i);
-
-            Validate(i);
+            items.RemoveAt(itemsIndex[index]);
+            Validate();
         }
 
         protected void EnsureInitialised()
@@ -182,21 +177,43 @@ namespace antunity.GameData
             Validate();
         }
 
+        /// <summary>A snapshot of the entries that are reachable by index, in list order (skips null and duplicate entries).</summary>
+        private List<TGameData> IndexedItems()
+        {
+            EnsureInitialised();
+
+            var result = new List<TGameData>(itemsIndex.Count);
+            for (int i = 0; i < items.Count; i++)
+            {
+                object index = GetIndexAt(i);
+                if (index != null && itemsIndex.TryGetValue(index, out int indexed) && indexed == i)
+                    result.Add(items[i]);
+            }
+
+            return result;
+        }
+
+        private object GetIndexAt(int i)
+        {
+            var data = items[i];
+
+            // Unity-null check: a destroyed or missing asset reference compares equal to null as UnityEngine.Object
+            if (data == null || (data is UnityEngine.Object unityObject && !unityObject))
+                return null;
+
+            return data.GetIndex();
+        }
+
+        private static void ThrowIfDataUsedAsIndex(object index)
+        {
+            if (index is IGameDataBase)
+                throw new Exception($"`{nameof(IGameDataBase)}` cannot be used as an index. Use '{nameof(IGameDataBase.GetIndex)}' to perform a lookup in the registry of type `{typeof(TGameData)}`");
+        }
+
         private void AddOrUpdate(TGameData data)
         {
             if (!TryAdd(data))
                 items[itemsIndex[data.GetIndex()]] = data;
-        }
-
-        private TGameData GetData(object index)
-        {
-            if (!ContainsIndex(index))
-                throw new Exception($"Index `{index}` not found in list `{typeof(TGameData)}`");
-
-            if (itemsIndex[index] >= items.Count)
-                throw new Exception($"Index `{index}` is out of range in list `{typeof(TGameData)}`");
-
-            return items[itemsIndex[index]];
         }
 
         private bool TryAdd(TGameData data)
@@ -214,34 +231,23 @@ namespace antunity.GameData
             return true;
         }
 
-        private void Validate(int start = 0)
+        /// <summary>
+        /// Rebuilds the index lookup from the serialized list. Null entries and duplicate indices are skipped (the first entry wins)
+        /// but left in the list: the list is serialized data that the inspector may be in the middle of editing.
+        /// </summary>
+        private void Validate()
         {
-            if (items.Count == 0)
+            itemsIndex.Clear();
+
+            for (int i = 0; i < items.Count; i++)
             {
-                itemsIndex.Clear();
-                return;
-            }
+                object index = GetIndexAt(i);
 
-            if (start == 0)
-                itemsIndex.Clear();
-
-            for (int i = start; i < items.Count; i++)
-            {
-                object index = items[i].GetIndex();
-
-                if (index == null || index.Equals(default))
+                if (index == null)
                     continue;
 
-                if (start != 0)
-                    itemsIndex.Remove(index);
-
-                if (!itemsIndex.ContainsKey(index))
-                    itemsIndex.Add(index, i);
-                else
-                {
-                    items[i] = null;
-                    Debug.LogWarning($"Discarded item with duplicate index [{index}] at position {i} in {nameof(GameDataRegistry<TGameData>)}");
-                }
+                if (!itemsIndex.TryAdd(index, i))
+                    Debug.LogWarning($"Ignored item with duplicate index [{index}] at position {i} in {nameof(GameDataRegistry<TGameData>)}<{typeof(TGameData).Name}>");
             }
         }
     }
