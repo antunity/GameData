@@ -20,9 +20,73 @@ namespace antunity.GameData
     {
         #region IEnumerable
 
-        public IEnumerator<TEntry> GetEnumerator() => IndexedEntries().GetEnumerator();
+        /// <summary>Enumerates the entries reachable by index, in list order, without allocating.</summary>
+        /// <exception cref="InvalidOperationException">thrown on moving next after an entry was added, removed or replaced</exception>
+        public Enumerator GetEnumerator() => new(this);
+
+        IEnumerator<TEntry> IEnumerable<TEntry>.GetEnumerator() => GetEnumerator();
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+        /// <summary>
+        /// Enumerates the entries reachable by index, in list order. Like a list's enumerator, it throws if the collection's entries change
+        /// during enumeration; changing a value of an entry in place is allowed. To change the entries in a loop, enumerate <see cref="Data"/>.
+        /// </summary>
+        public struct Enumerator : IEnumerator<TEntry>
+        {
+            private readonly GameDataCollection<TEntry, TGameData> collection;
+
+            private readonly int version;
+
+            private int position;
+
+            private TEntry current;
+
+            internal Enumerator(GameDataCollection<TEntry, TGameData> collection)
+            {
+                collection.EnsureInitialised();
+
+                this.collection = collection;
+                version = collection.version;
+                position = -1;
+                current = default;
+            }
+
+            public TEntry Current => current;
+
+            object IEnumerator.Current => current;
+
+            public bool MoveNext()
+            {
+                if (collection == null)
+                    return false;
+
+                if (version != collection.version)
+                    throw new InvalidOperationException($"{collection.GetType().Name.Split('`')[0]} was modified during enumeration: enumerate its Data snapshot to change it in a loop.");
+
+                var entries = collection.Entries;
+                while (++position < entries.Count)
+                {
+                    TGameData data = collection.DataOf(entries[position]);
+                    if (!IsMissing(data) && collection.indexMap.IsAt(data, position))
+                    {
+                        current = entries[position];
+                        return true;
+                    }
+                }
+
+                current = default;
+                return false;
+            }
+
+            public void Reset()
+            {
+                position = -1;
+                current = default;
+            }
+
+            public void Dispose() { }
+        }
 
         #endregion IEnumerable
 
@@ -40,6 +104,13 @@ namespace antunity.GameData
         // Created from the first entry, which knows its own index type
         [NonSerialized] private IndexMap indexMap;
 
+        // Changed whenever an entry is added, removed or replaced, or the lookup is rebuilt: stops enumerators and refreshes the data snapshot
+        [NonSerialized] private int version;
+
+        [NonSerialized] private IReadOnlyList<TGameData> dataSnapshot;
+
+        [NonSerialized] private int dataSnapshotVersion;
+
         /// <summary>The serialized list of entries. Declared by each collection to keep its serialized field name.</summary>
         protected abstract List<TEntry> Entries { get; }
 
@@ -56,12 +127,40 @@ namespace antunity.GameData
             }
         }
 
-        /// <summary>A snapshot of the game data in the collection.</summary>
-        public IReadOnlyList<TGameData> Data => IndexedEntries().ConvertAll(DataOf).AsReadOnly();
+        /// <summary>
+        /// A snapshot of the game data in the collection, rebuilt only after the entries change. A snapshot already handed out is never
+        /// changed, so the collection can be changed while enumerating it.
+        /// </summary>
+        public IReadOnlyList<TGameData> Data
+        {
+            get
+            {
+                EnsureInitialised();
+
+                if (dataSnapshot == null || dataSnapshotVersion != version)
+                {
+                    var data = new List<TGameData>(Count);
+                    foreach (var entry in this)
+                        data.Add(DataOf(entry));
+
+                    dataSnapshot = data.AsReadOnly();
+                    dataSnapshotVersion = version;
+                }
+
+                return dataSnapshot;
+            }
+        }
 
         /// <summary>A snapshot of the unique indices in the collection.</summary>
         /// <typeparam name="TKey">the index type, or an integral type the indices convert to without loss</typeparam>
-        public IReadOnlyList<TKey> GetKeys<TKey>() where TKey : struct => IndexedEntries().ConvertAll(entry => DataOf(entry).GetIndex<TKey>()).AsReadOnly();
+        public IReadOnlyList<TKey> GetKeys<TKey>() where TKey : struct
+        {
+            var keys = new List<TKey>(Count);
+            foreach (var entry in this)
+                keys.Add(DataOf(entry).GetIndex<TKey>());
+
+            return keys.AsReadOnly();
+        }
 
         /// <summary>Clears all entries from the collection.</summary>
         public void Clear()
@@ -69,6 +168,7 @@ namespace antunity.GameData
             Entries.Clear();
             indexMap = null;
             isInitialised = true;
+            version++;
         }
 
         /// <summary>Checks whether the provided data is found in the collection.</summary>
@@ -171,14 +271,23 @@ namespace antunity.GameData
                 return false;
 
             Entries.Add(entry);
+            version++;
             return true;
         }
 
         /// <summary>Adds an entry, or replaces the entry with the same index.</summary>
         protected void AddOrUpdate(TEntry entry)
         {
-            if (!TryAdd(entry))
-                Entries[indexMap.Find(DataOf(entry), out int i) ? i : throw new InvalidOperationException()] = entry;
+            if (TryAdd(entry))
+                return;
+
+            int i = indexMap.Find(DataOf(entry), out int position) ? position : throw new InvalidOperationException();
+
+            // Replacing the data is a change of entries; setting a new value for the same data is not
+            if (!ReferenceEquals(DataOf(Entries[i]), DataOf(entry)))
+                version++;
+
+            Entries[i] = entry;
         }
 
         /// <summary>Adds an entry, throwing if its index is already in the collection.</summary>
@@ -212,27 +321,10 @@ namespace antunity.GameData
             Validate();
         }
 
-        /// <summary>A snapshot of the entries that are reachable by index, in list order.</summary>
-        private List<TEntry> IndexedEntries()
-        {
-            EnsureInitialised();
-
-            var entries = Entries;
-            var result = new List<TEntry>(indexMap?.Count ?? 0);
-
-            for (int i = 0; i < entries.Count; i++)
-            {
-                TGameData data = DataOf(entries[i]);
-                if (!IsMissing(data) && indexMap.IsAt(data, i))
-                    result.Add(entries[i]);
-            }
-
-            return result;
-        }
-
         /// <summary>Rebuilds the index lookup from the serialized list.</summary>
         private void Validate()
         {
+            version++;
             indexMap?.Clear();
 
             var entries = Entries;
