@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 
 using UnityEditor;
 using UnityEditor.UIElements;
@@ -212,6 +213,20 @@ namespace antunity.GameData.Tests
 
         #region In a window
 
+        /// <summary>On a slow PC the editor would leave part of a binding for later frames: while this is in use it finishes at once.</summary>
+        private class WholeBinding : IDisposable
+        {
+            private static readonly PropertyInfo setting = typeof(PropertyField).Assembly.GetTypes().Concat(typeof(VisualElement).Assembly.GetTypes())
+                .Select(type => type.GetProperty("disableBindingsThrottling", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic))
+                .First(property => property != null);
+
+            private readonly object before = setting.GetValue(null);
+
+            public WholeBinding() => setting.SetValue(null, true);
+
+            public void Dispose() => setting.SetValue(null, before);
+        }
+
         /// <summary>Shows a property in a window, where it is bound and takes input as in the inspector.</summary>
         private PropertyField Show(string path)
         {
@@ -225,7 +240,8 @@ namespace antunity.GameData.Tests
             }
             window.ShowPopup();
             window.rootVisualElement.Add(field);
-            window.rootVisualElement.Bind(serialized);
+            using (new WholeBinding())
+                window.rootVisualElement.Bind(serialized);
             return field;
         }
 
